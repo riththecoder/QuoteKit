@@ -1,0 +1,21 @@
+{
+  "name": "quotekit-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QuoteKit API: accounts, phone verification, trials, plans, quotes",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "express": "^4.19.2",
+    "nodemailer": "^6.9.14",
+    "stripe": "^16.12.0"
+  }
+}
