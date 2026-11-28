@@ -38,7 +38,7 @@ const PLANS = { solo: 29, crew: 79, company: 129 };
 const MIN = 60e3, DAY = 864e5;
 
 const D = db.data;
-const secret = process.env.QK_SECRET || D.secret;
+let secret = process.env.QK_SECRET || ""; // set from the saved data once it loads (see below)
 
 class HttpError extends Error { constructor(status, message){ super(message); this.status = status; } }
 const bad = msg => new HttpError(400, msg);
@@ -107,9 +107,25 @@ async function sendSms(to, body){
 const EM = { key: process.env.RESEND_API_KEY, from: process.env.EMAIL_FROM };
 const GM = { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD };
 const GMAIL_LIVE = !!(GM.user && GM.pass);
-const EMAIL_LIVE = !FORCE_TEST && (GMAIL_LIVE || !!(EM.key && EM.from));
+const BREVO = { key: process.env.BREVO_API_KEY, sender: process.env.BREVO_SENDER_EMAIL };
+const BREVO_LIVE = !!(BREVO.key && BREVO.sender);
+const EMAIL_LIVE = !FORCE_TEST && (BREVO_LIVE || GMAIL_LIVE || !!(EM.key && EM.from));
 async function sendEmail(to, subject, text){
   if(!EMAIL_LIVE){ console.log(`[EMAIL -> ${to}] ${subject}: ${text}`); return false; }
+  if(BREVO_LIVE && !FORCE_TEST){
+    // Brevo: sends to any address from a sender you've verified. No domain needed.
+    const r = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": BREVO.key, "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify({ sender: { email: BREVO.sender, name: "QuoteKit" }, to: [{ email: to }], subject, textContent: text })
+    });
+    if(!r.ok){
+      console.error("[Brevo error]", r.status, await r.text());
+      throw new HttpError(502, "Couldn't send the email. Check that your sender address is verified in Brevo.");
+    }
+    console.log(`[EMAIL sent via Brevo to ${to}] ${subject}`);
+    return true;
+  }
   if(GMAIL_LIVE && !FORCE_TEST){
     const nodemailer = require("nodemailer");
     const tx = nodemailer.createTransport({ service: "gmail", auth: { user: GM.user, pass: GM.pass } });
@@ -586,6 +602,25 @@ async function handleStripe(event){
   }
 }
 
+/* Test helper: deletes an account so you can repeat sign-up. Off unless ADMIN_TOKEN is set. */
+app.post("/api/admin/delete-user", wrap(async (req, res) => {
+  if(!process.env.ADMIN_TOKEN || req.headers["x-admin-token"] !== process.env.ADMIN_TOKEN)
+    throw new HttpError(404, "Not found");
+  const e = norm(req.body.email);
+  const u = D.users[e];
+  if(u && stripe && u.stripeSubId){
+    try { await stripe.subscriptions.cancel(u.stripeSubId); } catch(err) { console.error("[admin] cancel:", err.message); }
+  }
+  if(u && stripe && u.stripeCustomerId){
+    try { await stripe.customers.del(u.stripeCustomerId); } catch(err) { console.error("[admin] customer:", err.message); }
+  }
+  delete D.users[e]; delete D.pending[e]; delete D.resets[e]; delete D.quotes[e];
+  for(const t of Object.keys(D.sessions)) if(D.sessions[t].email === e) delete D.sessions[t];
+  D.trials = D.trials.filter(t => t.email !== e);
+  db.save();
+  res.json({ deleted: e, existed: !!u });
+}));
+
 /* The website itself, served from the parent folder. */
 const fs = require("fs");
 const SITE = path.join(__dirname, "..");
@@ -598,4 +633,7 @@ app.use("/api", (req, res) => res.status(404).json({ error:"Not found" }));
 app.use((req, res) => res.status(404).send("Page not found. Go to http://localhost:" + (process.env.PORT || 3000) + "/"));
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`QuoteKit running at http://localhost:${PORT}`));
+db.ready.then(() => {
+  secret = process.env.QK_SECRET || D.secret;
+  app.listen(PORT, () => console.log(`QuoteKit running at http://localhost:${PORT}`));
+}).catch(err => { console.error("Could not load data:", err.message); process.exit(1); });
