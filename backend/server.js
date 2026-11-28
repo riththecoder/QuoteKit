@@ -527,6 +527,7 @@ app.post("/api/billing/checkout", requireUser, wrap(async (req, res) => {
   const session = await stripe.checkout.sessions.create({
     mode:"subscription", customer:u.stripeCustomerId, line_items:[{ price:PRICE[plan], quantity:1 }],
     ...(trialDays ? { subscription_data:{ trial_period_days:trialDays } } : {}),
+    managed_payments:{ enabled:false },
     metadata:{ quotekit_email:u.email, plan },
     success_url:`${PUBLIC_URL}/#/billing?paid=1`, cancel_url:`${PUBLIC_URL}/#/billing`
   });
